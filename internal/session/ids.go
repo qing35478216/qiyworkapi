@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"strings"
+
+	"github.com/qing35478216/qiyworkapi/internal/bodyparse"
 )
 
 // ResolveConversationID 从请求体提取会话头族的 conversationId（snake/camel 双形态，
@@ -23,13 +25,16 @@ import (
 // 语义是"对话 ID"，user_id 回落会污染后台按对话聚合的判据。
 // 缺失返回 ""（不伪造：透传客户端原值优先，客户端没给就不发）。
 func ResolveConversationID(body []byte) string {
-	if len(body) == 0 {
+	return ResolveConversationIDFromBody(bodyparse.Parse(body))
+}
+
+// ResolveConversationIDFromBody 从已解析的 Body 提取 conversationId，
+// 判定顺序与 ResolveConversationID 完全一致（metadata 优先、snake 优先 camel）。
+func ResolveConversationIDFromBody(b *bodyparse.Body) string {
+	if b == nil || !b.Valid() {
 		return ""
 	}
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil {
-		return ""
-	}
+	obj := b.Object()
 	if meta, ok := obj["metadata"].(map[string]any); ok {
 		if v := strOrEmpty(meta["conversation_id"]); v != "" {
 			return v
@@ -96,23 +101,35 @@ func RequestIDForKey(key string) string {
 // 无 body / 无 messages / 无 user 消息 / 该消息无文本 → ""（调用方回落请求级随机
 // ID，不伪造聚合键）。
 func TurnKey(body []byte) string {
-	if len(body) == 0 {
+	return TurnKeyFromBody(bodyparse.Parse(body))
+}
+
+// TurnKeyFromBody 从已解析的 Body 取轮级键。
+//
+// 关键：非文本 part 的签名取**原始 JSON 字节**的 sha256（contentSignature），
+// 所以这里读 Body.RawMessages() 而不是重新 marshal map——后者会改字段顺序/
+// 空白/数字写法，摘要漂移会让同一轮的跨账号重试不再聚合（issue 实测过的坑）。
+func TurnKeyFromBody(b *bodyparse.Body) string {
+	if b == nil || !b.Valid() {
 		return ""
 	}
-	var obj struct {
-		Messages []struct {
+	rawMessages := b.RawMessages()
+	if len(rawMessages) == 0 {
+		return ""
+	}
+	var msgs []json.RawMessage
+	if json.Unmarshal(rawMessages, &msgs) != nil {
+		return ""
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		var m struct {
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
-		} `json:"messages"`
-	}
-	if err := json.Unmarshal(body, &obj); err != nil {
-		return ""
-	}
-	for i := len(obj.Messages) - 1; i >= 0; i-- {
-		if obj.Messages[i].Role != "user" {
+		}
+		if json.Unmarshal(msgs[i], &m) != nil || m.Role != "user" {
 			continue
 		}
-		sig := contentSignature(obj.Messages[i].Content)
+		sig := contentSignature(m.Content)
 		if sig == "" {
 			// 最后一条 user 消息没有可签名内容（空/null/空 parts）→ 本轮不建立聚合键。
 			// 不继续往前找：整轮内该消息位置恒定，往前找反而会让键随 step 漂移。

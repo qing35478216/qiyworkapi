@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/qing35478216/qiyworkapi/internal/bodyparse"
 	"github.com/qing35478216/qiyworkapi/internal/logfmt"
 	"github.com/qing35478216/qiyworkapi/internal/pool"
 	"github.com/qing35478216/qiyworkapi/internal/reqlog"
@@ -75,11 +76,16 @@ type chatStat struct {
 
 // newChatStat 以请求进入 handler 的时刻为起点构造统计对象；toks 默认 -1（usage 缺失）。
 func newChatStat(now time.Time, body []byte, stream bool) *chatStat {
+	return newChatStatFromObject(now, parseModelFromBody(body), stream)
+}
+
+// newChatStatFromObject 用已解析出的 model 构造统计对象（P0 单次解析链路）。
+func newChatStatFromObject(now time.Time, model string, stream bool) *chatStat {
 	mode := "sync"
 	if stream {
 		mode = "stream"
 	}
-	return &chatStat{start: now, model: parseModelFromBody(body), mode: mode, toks: -1}
+	return &chatStat{start: now, model: model, mode: mode, toks: -1}
 }
 
 // done 幂等落一行表格日志。
@@ -252,19 +258,24 @@ func rewriteModel(body []byte, bare string) []byte {
 	if len(body) == 0 || bare == "" {
 		return body
 	}
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil {
+	b := bodyparse.Parse(body)
+	if !b.Valid() {
 		return body
 	}
+	return rewriteModelOnBody(b, bare).Bytes()
+}
+
+// rewriteModelOnBody 在已解析的 Body 上替换 model 字段，原地改写并返回同一 Body。
+func rewriteModelOnBody(b *bodyparse.Body, bare string) *bodyparse.Body {
+	if b == nil || !b.Valid() || bare == "" {
+		return b
+	}
+	obj := b.Object()
 	if cur, ok := obj["model"].(string); !ok || cur == bare {
-		return body
+		return b
 	}
 	obj["model"] = bare
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return body
-	}
-	return out
+	return b
 }
 
 // parseModelFromBody 从请求 JSON 取 model 字段，缺省标 "-"。
@@ -276,6 +287,15 @@ func parseModelFromBody(body []byte) string {
 		return "-"
 	}
 	return obj.Model
+}
+
+// parseModelFromObject 从已解析的 body map 取 model，口径与 parseModelFromBody 一致。
+func parseModelFromObject(obj map[string]any) string {
+	model, _ := obj["model"].(string)
+	if model == "" {
+		return "-"
+	}
+	return model
 }
 
 // usageDeltaFromResponse 从非流式聚合响应中提取明确存在的 token 字段。

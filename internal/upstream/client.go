@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/qing35478216/qiyworkapi/internal/auth"
+	"github.com/qing35478216/qiyworkapi/internal/bodyparse"
 	"github.com/qing35478216/qiyworkapi/internal/logfmt"
 	"github.com/qing35478216/qiyworkapi/internal/loginsite"
 )
@@ -819,6 +820,19 @@ func (c *Client) chatBase(a *auth.Auth) string {
 // prepareBody 组装出站请求体（脱敏开关由 Client.SanitizeFingerprints 控制）。
 // realm 为账号 Realm()（cn/global），供 efforts 缓存分桶（跨域 effort 集合不互相污染）。
 func (c *Client) prepareBody(body []byte, realm, uid, conversationID string) []byte {
+	if len(body) == 0 {
+		return body
+	}
+	b := bodyparse.Parse(body)
+	if !b.Valid() {
+		return body
+	}
+	return c.prepareBodyOnBody(b, realm, uid, conversationID).Bytes()
+}
+
+// prepareBodyOnBody 在已解析的 Body 上做完出站改写（efforts 降级 + 脱敏 + 缓存键），
+// 不做任何二次解析/序列化，返回同一 Body 供调用方统一 Bytes()。
+func (c *Client) prepareBodyOnBody(b *bodyparse.Body, realm, uid, conversationID string) *bodyparse.Body {
 	efforts, defs := c.effortsSnapshot(realm), c.defaultEffortsSnapshot(realm)
 	if realmKey(realm) == "global" {
 		// global 域降级源 = 远端探测桶（权威）∪ 产品静态兜底表（全局 21 名内档位如
@@ -826,11 +840,11 @@ func (c *Client) prepareBody(body []byte, realm, uid, conversationID string) []b
 		//（issue #84：往 WorkBuddy 上游发 low/max 非法，须降级到 high）。
 		efforts, defs = globalEffortMap(efforts, defs)
 	}
-	body = PrepareBodyOptWithEffortsAndDefault(body, c.SanitizeFingerprints.Load(), efforts, defs)
+	PrepareBodyOnBody(b, c.SanitizeFingerprints.Load(), efforts, defs)
 	// prompt_cache_key 注入（P0 费用优化，费用降 ~17×）：按账号隔离的稳定缓存键，
 	// 让同一客户端对同一账号的连续请求命中上游前缀缓存。
-	body = InjectPromptCacheKey(body, uid, conversationID)
-	return body
+	InjectPromptCacheKeyOnBody(b, uid, conversationID)
+	return b
 }
 
 // effortsSnapshot 返回 effort 能力缓存副本；nil 表示未知（透传不降级）。
@@ -1053,13 +1067,20 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte, clientIP string, meta Cha
 // #119 后 global 出站固定 /v2，该兜底保留——上游对 /v2 是否需要 system 无实测
 // 反证，删了无回滚路径）。
 func (c *Client) ChatStreamContext(ctx context.Context, a *auth.Auth, body []byte, clientIP string, meta ChatMeta) (rc io.ReadCloser, status int, respBody []byte, err error) {
+	return c.ChatStreamContextWithBody(ctx, a, bodyparse.Parse(body), clientIP, meta)
+}
+
+// ChatStreamContextWithBody 与 ChatStreamContext 行为一致，但接收已解析的 Body，
+// 出站链路（prepareBody + cache key + console system）共用同一份 map，只序列化一次。
+func (c *Client) ChatStreamContextWithBody(ctx context.Context, a *auth.Auth, b *bodyparse.Body, clientIP string, meta ChatMeta) (rc io.ReadCloser, status int, respBody []byte, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	prepared := c.prepareBody(body, a.Realm(), a.UID, meta.ConversationID)
+	preparedBody := c.prepareBodyOnBody(b, a.Realm(), a.UID, meta.ConversationID)
 	if c.globalOn(a) {
-		prepared = ensureConsoleSystem(prepared)
+		EnsureConsoleSystemOnBody(preparedBody)
 	}
+	prepared := preparedBody.Bytes()
 	// reqCtx 的 cancel 在每个出口显式调用（Do 失败 / ≥400 / 成功分支移交 monitorBody），
 	// 循环本身各分支必 return——无循环尾兜底代码（此前外层 var cancel 从未赋值 +
 	// 尾部不可达 cancel() 是潜伏 nil-panic，已删；chatPaths 恒非空由构造保证）。

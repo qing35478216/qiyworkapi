@@ -4,6 +4,11 @@
 
 ## [未发布]
 
+### 性能
+
+- **请求体改为单次解析全链路共用（P0）**：chat 请求体此前从入站到出站被 `json.Unmarshal` **12 次**、`json.Marshal` **5 次**（peek / ToolNameAllowlist / newChatStat / ExtractKey / TurnKey / hasImagePart / prompt.Rewrite / rewriteModel / ResolveConversationID / PrepareBody / InjectPromptCacheKey / ensureConsoleSystem），对 8k token 的 prompt 是纯 CPU/GC 浪费且直接摊在首字节延迟上。新增低层 `internal/bodyparse.Body`：Parse 一次、各步骤只读写同一份 map、最后 Bytes 一次；轮转重试从 `Clone()` 深拷贝基线出发，与旧链路「每轮重新解析同一份 body」等价。各包新增 `*FromBody` 变体，旧函数式 API 保留为 wrapper（panel / blackcat / 旧测试零改动）。`TurnKey` 的非文本 part 签名仍取**原始 JSON 字节**（`Body.RawMessages()`），避免重新 marshal 导致轮键漂移。回归测试覆盖解析失败回退、Clone 深拷贝隔离、原始字节保留、全部读取优先级与出站改写顺序
+- **首字节超时对齐 60s（P1）**：`header_timeout_seconds` 在 `config.json` / `config.example.json` 均为 120s，与 `transport.go` 的安全网 60s 漂移；生产实际取 config，半死连接最坏卡 120s。现统一为 60s（健康冷启动首包观测 16s，仍有 3.75× 余量）
+
 ### 修复
 
 - **启动脚本改由 launchd 统管，杜绝双管理者**：`run.sh` 原实现 `nohup ./qiyworkapi` 裸起进程且指向仓库内旧构建（10-17 那次编译），与 LaunchAgent `cn.qiyworkapi`（`KeepAlive=true`）同时存在时，脚本实例占住 `:7863`，launchd 每 10 秒拉起的实例全部 `bind: address already in use` 后退出（实测该 job `runs=19`、`last exit code=1`，server.log 出现成对失败启动块）。现 `run.sh` 只当开关、不持有进程：`start`（无则 bootstrap/有则幂等）、`stop`（`launchctl bootout`，KeepAlive 下唯一可靠停法）、`restart`（`kickstart -k`）、`status`（job/二进制 mtime/端口/健康/野进程）、`install`、`uninstall`、`build`（先写 `.new` 再 `mv`，不动运行中 inode）；plist 由脚本按当前二进制路径生成，内容不一致才覆盖并留 `.bak`；启动前自动清理非 launchd 拉起的同名野进程。`start.sh` 改为前台调试入口（先探端口占用并提示），`enable-autostart.sh` 降级为转调 `run.sh`

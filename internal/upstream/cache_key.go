@@ -12,8 +12,9 @@ package upstream
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
+
+	"github.com/qing35478216/qiyworkapi/internal/bodyparse"
 )
 
 // InjectPromptCacheKey 在已改写的出站 body 上注入 prompt_cache_key 字段。
@@ -36,13 +37,22 @@ func InjectPromptCacheKey(body []byte, uid, conversationID string) []byte {
 	if len(body) == 0 {
 		return body
 	}
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil {
+	b := bodyparse.Parse(body)
+	if !b.Valid() {
 		return body
 	}
+	return InjectPromptCacheKeyOnBody(b, uid, conversationID).Bytes()
+}
+
+// InjectPromptCacheKeyOnBody 在已解析的 Body 上注入缓存键，原地改写并返回同一 Body。
+func InjectPromptCacheKeyOnBody(b *bodyparse.Body, uid, conversationID string) *bodyparse.Body {
+	if b == nil || !b.Valid() {
+		return b
+	}
+	obj := b.Object()
 	// 优先级 1：客户端已显式带 key → 绝不覆盖。
 	if existing, ok := obj["prompt_cache_key"].(string); ok && existing != "" {
-		return body
+		return b
 	}
 	// 优先级 2：body 里的 conversation_id / conversationId 做会话哈希源。
 	conv := conversationID
@@ -53,11 +63,7 @@ func InjectPromptCacheKey(body []byte, uid, conversationID string) []byte {
 	}
 	key := buildCacheKey(uid, conv)
 	obj["prompt_cache_key"] = key
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return body
-	}
-	return out
+	return b
 }
 
 // buildCacheKey 生成 `wb2a-<uid8>-<convHex>` 格式的稳定 cache key。

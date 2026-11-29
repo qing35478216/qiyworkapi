@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/qing35478216/qiyworkapi/internal/bodyparse"
 	"github.com/qing35478216/qiyworkapi/internal/redisstore"
 )
 
@@ -333,13 +334,15 @@ func hashIndex(key string, n int) int {
 // 此闸，只发 user_id 的请求会借内容哈希重新获得粘性，使该契约在 fallback 路径失效
 // （上游 #169 同款回归修正）。这类客户端回落加权轮换。
 func ExtractKey(body []byte) string {
-	if len(body) == 0 {
+	return ExtractKeyFromBody(bodyparse.Parse(body))
+}
+
+// ExtractKeyFromBody 从已解析的 Body 提取会话键，判定顺序与 ExtractKey 完全一致。
+func ExtractKeyFromBody(b *bodyparse.Body) string {
+	if b == nil || !b.Valid() {
 		return ""
 	}
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil {
-		return ""
-	}
+	obj := b.Object()
 	if meta, ok := obj["metadata"].(map[string]any); ok {
 		if v := strOrEmpty(meta["conversation_id"]); v != "" {
 			return v

@@ -5,9 +5,10 @@
 package upstream
 
 import (
-	"encoding/json"
 	"log"
 	"strings"
+
+	"github.com/qing35478216/qiyworkapi/internal/bodyparse"
 )
 
 // PrepareBodyOpt 单 pass 改写；sanitize=false 时行为完全还原（仅强制 stream + 归一化 tool_choice）。
@@ -31,10 +32,20 @@ func PrepareBodyOptWithEffortsAndDefault(src []byte, sanitize bool, efforts map[
 	if len(src) == 0 {
 		return src
 	}
-	var obj map[string]any
-	if err := json.Unmarshal(src, &obj); err != nil {
+	b := bodyparse.Parse(src)
+	if !b.Valid() {
 		return src
 	}
+	return PrepareBodyOnBody(b, sanitize, efforts, defaultEfforts).Bytes()
+}
+
+// PrepareBodyOnBody 在已解析的 Body 上执行同一套出站改写，原地修改并返回同一 Body。
+// 所有变换函数都只吃 map[string]any，因此这里不做任何二次解析/序列化。
+func PrepareBodyOnBody(b *bodyparse.Body, sanitize bool, efforts map[string][]string, defaultEfforts map[string]string) *bodyparse.Body {
+	if b == nil || !b.Valid() {
+		return b
+	}
+	obj := b.Object()
 	obj["stream"] = true
 	// max_completion_tokens → max_tokens 翻译（吸收上游 PR #116，Closes #117）：
 	// OpenAI 规范里 max_tokens 已 deprecated、max_completion_tokens 是新字段；
@@ -84,11 +95,7 @@ func PrepareBodyOptWithEffortsAndDefault(src []byte, sanitize bool, efforts map[
 			sanitizeMessages(msgs)
 		}
 	}
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return src
-	}
-	return out
+	return b
 }
 
 // translateMaxCompletionTokens 把 OpenAI 别名 max_completion_tokens 翻译为上游
@@ -299,26 +306,31 @@ func ensureConsoleSystem(body []byte) []byte {
 	if len(body) == 0 {
 		return body
 	}
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil {
+	b := bodyparse.Parse(body)
+	if !b.Valid() {
 		return body
 	}
+	return EnsureConsoleSystemOnBody(b).Bytes()
+}
+
+// EnsureConsoleSystemOnBody 在已解析的 Body 上执行 global 兜底 system 注入。
+func EnsureConsoleSystemOnBody(b *bodyparse.Body) *bodyparse.Body {
+	if b == nil || !b.Valid() {
+		return b
+	}
+	obj := b.Object()
 	msgs, ok := obj["messages"].([]any)
 	if !ok || len(msgs) == 0 {
-		return body
+		return b
 	}
 	first, ok := msgs[0].(map[string]any)
 	if ok {
 		if role, _ := first["role"].(string); strings.EqualFold(strings.TrimSpace(role), "system") {
-			return body // 首条已是 system：不注入
+			return b // 首条已是 system：不注入
 		}
 	}
 	obj["messages"] = append([]any{map[string]any{"role": "system", "content": "You are a helpful assistant."}}, msgs...)
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return body
-	}
-	return out
+	return b
 }
 
 // normalizeToolChoice 按上游 Go struct（string 类型）改写 OpenAI tool_choice。

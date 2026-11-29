@@ -9,9 +9,10 @@ package prompt
 
 import (
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"os"
+
+	"github.com/qing35478216/qiyworkapi/internal/bodyparse"
 )
 
 //go:embed defaultprompt.md
@@ -52,18 +53,25 @@ func Rewrite(body []byte, systemPrompt string) []byte {
 	if len(body) == 0 || systemPrompt == "" {
 		return body
 	}
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil {
+	pb := bodyparse.Parse(body)
+	if !pb.Valid() {
 		return body
 	}
+	return RewriteBody(pb, systemPrompt).Bytes()
+}
+
+// RewriteBody 在已解析的 Body 上替换 system/developer，原地改写并返回同一 Body。
+// 与 Rewrite 语义完全一致，但不做二次解析/序列化。
+func RewriteBody(b *bodyparse.Body, systemPrompt string) *bodyparse.Body {
+	if b == nil || !b.Valid() || systemPrompt == "" {
+		return b
+	}
+	obj := b.Object()
 	msgs, ok := obj["messages"].([]any)
 	if !ok {
 		// 无 messages 字段或类型不符 → 插入单条 system 后原样保留其余字段。
 		obj["messages"] = []any{map[string]any{"role": "system", "content": systemPrompt}}
-		if out, err := json.Marshal(obj); err == nil {
-			return out
-		}
-		return body
+		return b
 	}
 	// 过滤掉所有 system/developer 消息，保留 user/assistant/tool 及其他角色。
 	kept := make([]any, 0, len(msgs)+1)
@@ -85,11 +93,7 @@ func Rewrite(body []byte, systemPrompt string) []byte {
 		kept...,
 	)
 	obj["messages"] = rewritten
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return body
-	}
-	return out
+	return b
 }
 
 // Append 解析 OpenAI 请求体并在"开头连续 system/developer 块"之后插入一条
@@ -112,18 +116,24 @@ func Append(body []byte, systemPrompt string) []byte {
 	if len(body) == 0 || systemPrompt == "" {
 		return body
 	}
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil {
+	pb := bodyparse.Parse(body)
+	if !pb.Valid() {
 		return body
 	}
+	return AppendBody(pb, systemPrompt).Bytes()
+}
+
+// AppendBody 在已解析的 Body 上插入网关 system 提示词，原地改写并返回同一 Body。
+func AppendBody(b *bodyparse.Body, systemPrompt string) *bodyparse.Body {
+	if b == nil || !b.Valid() || systemPrompt == "" {
+		return b
+	}
+	obj := b.Object()
 	msgs, ok := obj["messages"].([]any)
 	if !ok {
 		// 无 messages 字段或类型不符 → 插入单条 system 后原样保留其余字段。
 		obj["messages"] = []any{map[string]any{"role": "system", "content": systemPrompt}}
-		if out, err := json.Marshal(obj); err == nil {
-			return out
-		}
-		return body
+		return b
 	}
 	// 扫描开头连续 system/developer 块，遇第一条非 system/developer 即停。
 	insertAt := 0
@@ -145,9 +155,5 @@ func Append(body []byte, systemPrompt string) []byte {
 	rewritten = append(rewritten, gw)
 	rewritten = append(rewritten, msgs[insertAt:]...)
 	obj["messages"] = rewritten
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return body
-	}
-	return out
+	return b
 }

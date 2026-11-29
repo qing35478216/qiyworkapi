@@ -45,6 +45,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/qing35478216/qiyworkapi/internal/bodyparse"
 )
 
 // markupPipe 是模型原生工具调用标记的分隔符：两个全角竖线 U+FF5C。
@@ -344,53 +346,71 @@ func parseMarkupParams(body string) (string, bool) {
 // 两个来源都为空 → 返回 nil，由调用方决定是否启用弱判定（见 NewMarkupRepair）。
 // 解析失败按空处理（不编造名单）。
 func ToolNameAllowlist(body []byte) map[string]bool {
-	var req struct {
-		Tools []struct {
-			Name     string `json:"name"`
-			Function *struct {
-				Name string `json:"name"`
-			} `json:"function"`
-		} `json:"tools"`
-		Functions []struct {
-			Name string `json:"name"`
-		} `json:"functions"`
-		Messages []struct {
-			ToolCalls []struct {
-				Function *struct {
-					Name string `json:"name"`
-				} `json:"function"`
-			} `json:"tool_calls"`
-			FunctionCall *struct {
-				Name string `json:"name"`
-			} `json:"function_call"`
-		} `json:"messages"`
-	}
-	if json.Unmarshal(body, &req) != nil {
+	return ToolNameAllowlistFromBody(bodyparse.Parse(body))
+}
+
+// ToolNameAllowlistFromBody 从已解析的 Body 取工具名名单；判定顺序与旧版逐条对齐：
+// tools[].function.name 优先于 tools[].name，再取 functions[].name，最后取
+// messages[].tool_calls[].function.name 与 messages[].function_call.name。
+func ToolNameAllowlistFromBody(b *bodyparse.Body) map[string]bool {
+	if b == nil || !b.Valid() {
 		return nil
 	}
+	obj := b.Object()
 	names := map[string]bool{}
-	for _, t := range req.Tools {
-		if t.Function != nil && t.Function.Name != "" {
-			names[t.Function.Name] = true
-			continue
+	nameOf := func(v any) string {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return ""
 		}
-		if t.Name != "" {
-			names[t.Name] = true
-		}
+		s, _ := m["name"].(string)
+		return s
 	}
-	for _, f := range req.Functions {
-		if f.Name != "" {
-			names[f.Name] = true
-		}
-	}
-	for _, m := range req.Messages {
-		for _, tc := range m.ToolCalls {
-			if tc.Function != nil && tc.Function.Name != "" {
-				names[tc.Function.Name] = true
+	if tools, ok := obj["tools"].([]any); ok {
+		for _, t := range tools {
+			tm, ok := t.(map[string]any)
+			if !ok {
+				continue
+			}
+			if n := nameOf(tm["function"]); n != "" {
+				names[n] = true
+				continue
+			}
+			if n := nameOf(t); n != "" {
+				names[n] = true
 			}
 		}
-		if m.FunctionCall != nil && m.FunctionCall.Name != "" {
-			names[m.FunctionCall.Name] = true
+	}
+	if fns, ok := obj["functions"].([]any); ok {
+		for _, f := range fns {
+			if n := nameOf(f); n != "" {
+				names[n] = true
+			}
+		}
+	}
+	if msgs, ok := obj["messages"].([]any); ok {
+		for _, m := range msgs {
+			mm, ok := m.(map[string]any)
+			if !ok {
+				continue
+			}
+			if calls, ok := mm["tool_calls"].([]any); ok {
+				for _, tc := range calls {
+					if n := nameOf(tc); n != "" {
+						names[n] = true
+						continue
+					}
+					tcm, ok := tc.(map[string]any)
+					if ok {
+						if n := nameOf(tcm["function"]); n != "" {
+							names[n] = true
+						}
+					}
+				}
+			}
+			if n := nameOf(mm["function_call"]); n != "" {
+				names[n] = true
+			}
 		}
 	}
 	if len(names) == 0 {
