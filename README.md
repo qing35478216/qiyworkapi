@@ -866,7 +866,7 @@ http://127.0.0.1:7863/panel/
 
 - **qiyworkapi**（主服务）、**signin_bin**、**login**、**credit** + 脚本（`login.sh` / `signin.sh` / `credit.sh` / `scripts/probe_active.py`）
 - 以 `app` 用户（uid 10001）运行，`app/auths` 与 `app/data` 预建
-- 镜像内默认落 `config.example.json` 作为空配置（不含密钥），生产用挂载卷覆盖 `/app/config.json`
+- 镜像内默认落 `config.example.json`（占位 `api_key: "test_key"`、`api_keys: []`），**生产必须用挂载卷覆盖 `/app/config.json`**：不覆盖等于用公开占位密钥提供服务
 - 内置 `HEALTHCHECK`（`wget /healthz`，30s 间隔）
 
 账号 / 数据通过 `docker-compose.yml` 卷挂载持久化：`./auths`、`./data`、`./config.json`。
