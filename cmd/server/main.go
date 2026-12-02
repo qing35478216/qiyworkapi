@@ -363,6 +363,12 @@ func main() {
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
+	if cfg.Deploy.Mode == "server" {
+		log.Printf("[deploy] server 模式：已关闭活跃上报/猫猫旅行/夜猫子补足/成长任务（保留签到 / token 保活 / 余额刷新）")
+	}
+	if cfg.Upstream.HostPlatform != "auto" {
+		log.Printf("[deploy] 出站宿主身份固定为 %s（X-Client-Platform 与 /v2/report 同步）", cfg.Upstream.HostPlatform)
+	}
 	log.Printf("qiyworkapi listening on %s (api_key=%v)，管理面板 http://127.0.0.1%s/panel/", cfg.Listen, cfg.APIKey != "", panelListenPath(cfg.Listen))
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("http: %v", err)

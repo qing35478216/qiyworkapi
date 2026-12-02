@@ -1,0 +1,50 @@
+{
+  "listen": "127.0.0.1:7863",
+  "api_key": "CHANGE-ME-main",
+  "api_keys": [
+    { "key": "CHANGE-ME-site-a", "name": "site-a", "enabled": true, "max_in_flight": 2 },
+    { "key": "CHANGE-ME-site-b", "name": "site-b", "enabled": true, "max_in_flight": 2 }
+  ],
+  "panel": {
+    "package_detail_limit": 5,
+    "api_key": "CHANGE-ME-panel"
+  },
+  "deploy": {
+    "mode": "server"
+  },
+  "auth_dir": "/opt/qiyworkapi/auths",
+  "state_file": "/opt/qiyworkapi/data/state.json",
+  "upstream": {
+    "timeout_seconds": 120,
+    "header_timeout_seconds": 60,
+    "idle_timeout_seconds": 300,
+    "passthrough_ip": false,
+    "host_platform": "darwin"
+  },
+  "schedule": {
+    "checkin_enabled": true,
+    "keepalive_enabled": true,
+    "balance_refresh_enabled": true,
+    "balance_refresh_minutes": 5,
+    "activity_enabled": false,
+    "travel_enabled": false,
+    "blackcat_enabled": false,
+    "growth_enabled": false
+  },
+  "logging": {
+    "request_archive_enabled": true,
+    "request_retention_days": 7,
+    "request_archive_max_mb": 100,
+    "request_client_info": false
+  },
+  "pool": {
+    "max_in_flight": 2,
+    "max_in_flight_global": 2,
+    "credit_floor": 100
+  },
+  "session_sticky": {
+    "enabled": true,
+    "ttl": "30m",
+    "gc_interval": "5m"
+  }
+}

@@ -1,0 +1,33 @@
+[Unit]
+Description=qiyworkapi gateway (WorkBuddy account pool)
+Documentation=https://github.com/qing35478216/qiyworkapi
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=qiyworkapi
+Group=qiyworkapi
+WorkingDirectory=/opt/qiyworkapi
+ExecStart=/opt/qiyworkapi/qiyworkapi -config /opt/qiyworkapi/config.json
+
+# 崩溃/退出自动拉起（对应 macOS plist 的 KeepAlive）
+Restart=always
+RestartSec=3
+
+Environment=TZ=Asia/Shanghai
+LimitNOFILE=65536
+
+# 日志进 journald：journalctl -u qiyworkapi -f
+StandardOutput=journal
+StandardError=journal
+
+# 基础加固：配置文件与 data/ 需要可写（面板保存配置、用量落盘、凭证刷新）
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/qiyworkapi/data /opt/qiyworkapi/logs /opt/qiyworkapi/auths
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
