@@ -2,7 +2,7 @@
   "listen": ":7863",
   "api_key": "test_key",
   "api_keys": [
-    { "key": "sk-site-a", "name": "site-a", "enabled": true },
+    { "key": "sk-site-a", "name": "site-a", "enabled": true, "max_in_flight": 2 },
     { "key": "sk-site-b", "name": "site-b", "enabled": false }
   ],
   "auth_dir": "./auths",

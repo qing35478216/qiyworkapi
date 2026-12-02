@@ -131,6 +131,9 @@ type Handler struct {
 	// wafIP WAF IP 级拦截状态机（fail-fast，wafip.go）：短窗多号 WAF 403 →
 	// 激活期轮转遇 WAF 403 直接终止（不放大请求量）。进程内状态、重启清零。
 	wafIP wafIPGate
+	// gate 调用方并发闸门（api_keys[].max_in_flight）。进程内计数、重启清零；
+	// 只对多 key 鉴权生效，单 key/不鉴权路径不产生任何开销。
+	gate tenantGate
 }
 
 // NewHandler 构建 handler。
@@ -192,10 +195,21 @@ func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 				writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
 				return
 			}
-			name := ""
+			name, keyID, limit := "", "", 0
 			if idx >= 0 && idx < len(snap.APIKeys) {
-				name = snap.APIKeys[idx].Name
+				ak := snap.APIKeys[idx]
+				name, keyID, limit = ak.Name, ak.Key, ak.MaxInFlight
 			}
+			release, allowed := h.gate.tryAcquire(keyID, limit)
+			if !allowed {
+				// 超限不进选号/轮换链路：这是调用方配额，不是账号池故障，
+				// 重试也只会继续占坑，必须让调用方退避。
+				w.Header().Set("Retry-After", "1")
+				writeOpenAIError(w, http.StatusTooManyRequests, "rate_limit_exceeded",
+					"tenant concurrency limit reached for this API key (api_keys[].max_in_flight), retry later")
+				return
+			}
+			defer release()
 			next(w, r.WithContext(context.WithValue(r.Context(), tenantCtxKey{}, name)))
 			return
 		}

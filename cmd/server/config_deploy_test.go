@@ -34,6 +34,15 @@ func TestNormalizeAPIKeys(t *testing.T) {
 		t.Errorf("unnamed should default to key-N, got %q", c.APIKeys[1].Name)
 	}
 
+	// max_in_flight 负数钳 0（0 = 不限）。
+	c, err = ParseConfig([]byte(`{"api_keys":[{"key":"k9","max_in_flight":-3}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.APIKeys[0].MaxInFlight != 0 {
+		t.Errorf("negative max_in_flight should clamp to 0, got %d", c.APIKeys[0].MaxInFlight)
+	}
+
 	// 空 key 与重复 key 必须 fail fast（否则空串会被无头请求命中）。
 	for _, raw := range []string{
 		`{"api_keys":[{"key":"  "}]}`,

@@ -595,7 +595,7 @@ func liveAPIKeys(cfg *Config) ([]livecfg.APIKey, []string) {
 		values = append(values, cfg.APIKey)
 	}
 	for _, k := range cfg.APIKeys {
-		keys = append(keys, livecfg.APIKey{Key: k.Key, Name: k.Name})
+		keys = append(keys, livecfg.APIKey{Key: k.Key, Name: k.Name, MaxInFlight: k.MaxInFlight})
 		values = append(values, k.Key)
 	}
 	return keys, values

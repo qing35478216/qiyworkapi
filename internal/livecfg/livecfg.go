@@ -17,6 +17,10 @@ import (
 type APIKey struct {
 	Key  string
 	Name string // 站点标识，写入审计/日志；空 = 未命名
+	// MaxInFlight 该站点允许的最大在途请求数；<=0 = 不限。
+	// 与 pool.max_in_flight（账号维度）互补：这里限的是"某个调用方别把池子占满"，
+	// 超限直接 429，不进入选号/重试链路。
+	MaxInFlight int
 }
 
 // Snapshot 一次读取的不可变配置视图。

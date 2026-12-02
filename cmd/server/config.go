@@ -24,6 +24,11 @@ type APIKeyConfig struct {
 	Key     string `json:"key"`
 	Name    string `json:"name"` // 站点标识，写入审计；空 = key-N
 	Enabled *bool  `json:"enabled"`
+	// MaxInFlight 该站点允许的最大在途请求数；<=0 = 不限。
+	//
+	// 与 pool.max_in_flight 互补：后者是「每个账号最多几个在途」（保护上游），
+	// 这里是「每个调用方最多占几个槽」（防止一个站点把整个账号池吃光）。
+	MaxInFlight int `json:"max_in_flight"`
 }
 
 // Config 顶层配置。
@@ -737,7 +742,11 @@ func (c *Config) normalizeAPIKeys() error {
 			return fmt.Errorf("api_keys 出现重复 key（%s 与 %s）", prev, name)
 		}
 		seen[key] = name
-		out = append(out, APIKeyConfig{Key: key, Name: name})
+		mf := k.MaxInFlight
+		if mf < 0 {
+			mf = 0
+		}
+		out = append(out, APIKeyConfig{Key: key, Name: name, MaxInFlight: mf})
 	}
 	c.APIKeys = out
 	return nil
