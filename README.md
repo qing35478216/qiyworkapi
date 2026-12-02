@@ -255,10 +255,13 @@ cd qiyworkapi
 
 # 2. 准备配置（compose 挂载此文件，缺失会导致容器启动失败）
 cp config.example.json config.json
-#    建议编辑 config.json 设置 api_key（或留空由程序自动生成随机密钥）
+#    必须把 api_key 改成自己的密钥：示例里的 test_key 是公开占位，
+#    不改等于用公开密钥提供服务（只有完全没有 config.json 时程序才自动生成随机 key）
 
 # 3. 启动（首次会构建镜像，约 1-2 分钟）
 docker compose up -d --build
+# 中国网络下 go mod download 访问 sum.golang.org 会超时，改用模块代理：
+# docker build --build-arg GOPROXY=https://goproxy.cn,direct -t qiyworkapi .
 
 # 4. 健康检查（无可用账号时返回 503）
 curl -s http://localhost:7863/healthz

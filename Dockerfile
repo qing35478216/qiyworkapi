@@ -1,6 +1,11 @@
 # syntax=docker/dockerfile:1
 # 基础镜像与 go.mod 的 go 指令对齐（1.22.x，major.minor 滚动 tag 拿安全补丁）
 FROM golang:1.22-alpine AS build
+# 模块代理与校验服务可在构建时覆盖（默认保持官方值）：
+#   中国网络：docker build --build-arg GOPROXY=https://goproxy.cn,direct .
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG GOSUMDB=sum.golang.org
+ENV GOPROXY=${GOPROXY} GOSUMDB=${GOSUMDB}
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download
