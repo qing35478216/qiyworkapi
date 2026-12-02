@@ -14,7 +14,8 @@
     "read_timeout": "300s"
   },
   "panel": {
-    "package_detail_limit": 5
+    "package_detail_limit": 5,
+    "api_key": ""
   },
   "logging": {
     "request_archive_enabled": true,

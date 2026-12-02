@@ -47,6 +47,11 @@ type Config struct {
 	Panel struct {
 		// PackageDetailLimit 积分构成页单账号默认展示的最近到期包数；<=0 回落 5。
 		PackageDetailLimit int `json:"package_detail_limit"`
+		// APIKey 面板独立密钥；空 = 沿用主 api_key。
+		//
+		// 服务器部署时建议单独设一把：站点拿到的 api_keys 只能调 /v1，打不开
+		// /panel/，因此站点 key 泄露不等于配置失守。改动需重启（面板静态字段）。
+		APIKey string `json:"api_key"`
 	} `json:"panel"`
 
 	// Login 登录错峰闸门：限制两次成功登录之间的间隔与滚动窗口内的登录数量。

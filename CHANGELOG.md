@@ -11,7 +11,8 @@
   - `upstream.host_platform: "darwin"|"windows"`：固定出站宿主身份。上一版按 `runtime.GOOS` 推导在 Linux 服务器上会产生「桌面端版本 + linux 平台 + `/v2/report` 缺 `osVersion/cpuModel`」的组合，而官方桌面分发包只有 macOS/Windows——这是设备侧写维度上最显眼的矛盾。覆盖后 `X-Client-Platform` 与上报载荷统一走该平台的完整真机三元组
   - `api_keys: [{key,name,enabled}]`：按站点分密钥。`withAuth` 改为「任一匹配」常量时间比较（遍历全部不提前退出，命中位置不成为侧信道），命中项的 `name` 写入 request context（`TenantFromContext`）供审计与后续配额；主 `api_key` 仍有效（标识 `default`），面板继续用它。空表时行为与改造前逐字节一致
 - **按调用方的并发配额（`api_keys[].max_in_flight`）**：账号池的 `pool.max_in_flight` 是「每账号几个在途」，保证不了「某个站点别把整个池子占满」。多站点共享时，一个突发站点能吃光全部账号额度，其余站点只能拿「无可用账号」的 429。现在在鉴权层按 key 做并发闸门：超限直接 429 + `Retry-After: 1`，不进入选号/轮换链路；`0` = 不限，单 key/不鉴权路径零开销。选并发而非 RPM 的原因：上游真实瓶颈是并发，且不需要滑动窗口、不依赖时钟、无窗口边界误判
-- 回归测试：多 key 命中/未命中/主 key 兼容/单 key 与不鉴权三种形态、`deploy.mode=server` 的开关收敛、`host_platform` 覆盖与非法值 fail fast、并发配额的占用/拒绝/释放与跨 key 独立
+- **面板独立密钥（`panel.api_key`）**：空 = 沿用主 `api_key`（原行为）；非空时面板优先用它（`PanelKey > Live > 静态`）。服务器部署把「能调 `/v1` 的站点 key」与「能进面板改配置的 key」分开，站点 key 泄露不等于配置失守。面板前端本来就手输 key 存 localStorage，无需改前端；该字段是装配期字段，改动需重启（已列入 `restartRequiredFields`）
+- 回归测试：多 key 命中/未命中/主 key 兼容/单 key 与不鉴权三种形态、`deploy.mode=server` 的开关收敛、`host_platform` 覆盖与非法值 fail fast、并发配额的占用/拒绝/释放与跨 key 独立、面板密钥三级优先级
 
 ### 性能
 

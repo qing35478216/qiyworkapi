@@ -41,8 +41,12 @@ type Config struct {
 	// 空 = 不启用闸门（测试/嵌入场景）。
 	LoginHistoryPath string
 	APIKey           string // 空 = 不鉴权（与主服务同语义）；与 Live 同时给出时 Live 优先
-	RedisMode        string // "upstash" / "noop"，仅观测透出
-	Version          string // 面板版本号（展示用）
+	// PanelKey 面板独立密钥；非空时优先于 APIKey/Live。
+	// 服务器部署时用它把「能调 /v1 的站点 key」与「能进面板改配置的 key」分开：
+	// 站点 key 泄露不等于面板失守。空 = 沿用主 api_key（原行为）。
+	PanelKey  string
+	RedisMode string // "upstash" / "noop"，仅观测透出
+	Version   string // 面板版本号（展示用）
 
 	// Live 运行期可变配置（在线改配置立即生效）。
 	Live *livecfg.Holder
@@ -215,8 +219,11 @@ func (p *Panel) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// apiKey 当前生效密钥（Live 优先，回落静态字段）。
+// apiKey 当前生效密钥：PanelKey（独立）> Live > 静态 APIKey。
 func (p *Panel) apiKey() string {
+	if p.cfg.PanelKey != "" {
+		return p.cfg.PanelKey
+	}
 	if p.cfg.Live != nil {
 		return p.cfg.Live.Load().APIKey
 	}

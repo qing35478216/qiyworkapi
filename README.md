@@ -327,6 +327,7 @@ Linux 没有 launchd，可照 plist 写 systemd unit（`Restart=always` 对应 `
 |---|---|---|
 | `deploy.mode` | `"server"` | 自动关闭活跃上报 / 猫猫旅行 / 夜猫子补足 / 成长任务——真实用户流量已经在产生活跃，再叠模拟行为既烧额度又给上游多一份异常信号；签到、token 保活、余额刷新保留 |
 | `upstream.host_platform` | `"darwin"` 或 `"windows"` | 固定出站宿主身份。Linux 宿主按运行时推导会得到「WorkBuddy 桌面端版本 + `X-Client-Platform: linux` + `/v2/report` 缺 cpu 字段」这种官方分发包里不存在的组合 |
+| `panel.api_key` | `"sk-panel-xxx"` | 面板独立密钥；空 = 沿用主 `api_key`。站点 key 只能调 `/v1`，即使泄露也打不开 `/panel/`。改动需重启 |
 | `api_keys` | `[{"key","name","max_in_flight"}]` | 按站点分钥匙，命中项的 `name` 进审计 context；`max_in_flight` 是该站点最大在途请求数（`0` = 不限），超限直接 429 + `Retry-After`，不进入选号/轮换。`api_key` 仍有效（标识 `default`，面板继续用它）。空数组 = 完全维持单 key 行为 |
 
 网络边界：`docker-compose.yml` 的 `7863:7863` 会绑所有接口，只给本机站点用就改成 `127.0.0.1:7863:7863`。`passthrough_ip` 保持 `false`，否则不同终端用户的 IP 会被透给上游。
