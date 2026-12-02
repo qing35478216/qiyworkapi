@@ -90,6 +90,11 @@ type DesktopEvent map[string]any
 // 按本进程实际平台选择：版本号说是哪个包、载荷就该报对应平台，否则「macOS 包 +
 // win32 载荷」是一眼假的自相矛盾。取不到真值就少报，不编造。
 func desktopHostFingerprint() map[string]any {
+	// 显式覆盖：服务器部署固定成账号签发平台的完整真机三元组
+	//（Linux 宿主下 runtime 推导会得到官方分发包不存在的组合，见 hostplatform.go）。
+	if p, ok := hostPlatformOverridden(); ok {
+		return fixedHostFingerprint(p)
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return map[string]any{
@@ -111,6 +116,31 @@ func desktopHostFingerprint() map[string]any {
 	}
 	// linux 等：只报能确定的 os/arch，osVersion/cpu 缺省不编造。
 	return map[string]any{"os": runtime.GOOS, "arch": hostArch()}
+}
+
+// fixedHostFingerprint 覆盖模式下的完整真机三元组。
+// 只取官方桌面端真实存在的组合：darwin/arm64（Apple M1 Pro）与 windows/x64。
+func fixedHostFingerprint(p string) map[string]any {
+	switch p {
+	case HostPlatformDarwin:
+		return map[string]any{
+			"os":         "darwin",
+			"arch":       "arm64",
+			"osVersion":  "24.6.0",
+			"cpuModel":   "Apple M1 Pro",
+			"cpuCores":   10,
+			"memorySize": 32,
+		}
+	case HostPlatformWindows:
+		return map[string]any{
+			"os":         "win32",
+			"arch":       "x64",
+			"osVersion":  "10.0.26220",
+			"cpuCores":   20,
+			"memorySize": 24,
+		}
+	}
+	return nil
 }
 
 // hostArch 上报载荷的 arch 字段（GOARCH → 真机拼写）。

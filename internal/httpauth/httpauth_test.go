@@ -59,3 +59,34 @@ func TestDigestIsFixedLength(t *testing.T) {
 		t.Errorf("sha256 digest length = %d, want 32", len(digest("x")))
 	}
 }
+
+// TestMatchAny 多 key 匹配：命中任意一把即通过，并返回其下标。
+func TestMatchAny(t *testing.T) {
+	keys := []string{"sk-a", "sk-b", "sk-c"}
+	cases := []struct {
+		name  string
+		authz string
+		want  int
+		ok    bool
+	}{
+		{"第一把", "Bearer sk-a", 0, true},
+		{"第二把", "Bearer sk-b", 1, true},
+		{"第三把", "Bearer sk-c", 2, true},
+		{"未命中", "Bearer sk-z", -1, false},
+		{"缺头", "", -1, false},
+		{"缺 Bearer", "sk-a", -1, false},
+		{"空 key 表", "Bearer sk-a", -1, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tbl := keys
+			if c.name == "空 key 表" {
+				tbl = nil
+			}
+			idx, ok := MatchAny(req(c.authz), tbl)
+			if ok != c.ok || idx != c.want {
+				t.Errorf("MatchAny(%q) = %d,%v want %d,%v", c.authz, idx, ok, c.want, c.ok)
+			}
+		})
+	}
+}

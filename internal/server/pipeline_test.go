@@ -15,7 +15,7 @@ import (
 // 顺序约束来自生产注释：tools/sessKey/turnKey/hasImage 必须在 prompt/rewriteModel
 // 之前取，convID 必须在 rewriteModel 之后取。
 func TestBodyPipelineGolden(t *testing.T) {
-	raw := []byte(`{"model":"[global:]deepseek-v4.1-flash","stream":false,` +
+	raw := []byte(`{"model":"global:deepseek-v4.1-flash","stream":false,` +
 		`"metadata":{"conversation_id":"conv-42"},"max_completion_tokens":1024,` +
 		`"tools":[{"type":"function","function":{"name":"exec_command"}}],` +
 		`"messages":[{"role":"user","content":"hello"}]}`)
@@ -25,7 +25,7 @@ func TestBodyPipelineGolden(t *testing.T) {
 	}
 
 	model, _ := pb.Object()["model"].(string)
-	if model != "[global:]deepseek-v4.1-flash" {
+	if model != "global:deepseek-v4.1-flash" {
 		t.Fatalf("model = %q", model)
 	}
 	if got := session.ExtractKeyFromBody(pb); got != "conv-42" {
@@ -44,7 +44,7 @@ func TestBodyPipelineGolden(t *testing.T) {
 	if hasImagePartFromBody(pb) {
 		t.Error("hasImagePart should be false")
 	}
-	if got := parseModelFromObject(pb.Object()); got != "[global:]deepseek-v4.1-flash" {
+	if got := parseModelFromObject(pb.Object()); got != "global:deepseek-v4.1-flash" {
 		t.Errorf("stat model = %q", got)
 	}
 

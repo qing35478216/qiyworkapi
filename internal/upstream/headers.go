@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
-	"runtime"
 	"strings"
 	"time"
 
@@ -274,7 +273,7 @@ func (c *Client) injectClientIdentityHeaders(req *http.Request, a *auth.Auth) {
 // macos/windows/linux（toWorkbuddyClientPlatform），本网关同样按自己跑在哪上报，
 // 不硬编码成某个平台——版本号、平台、UA 三者自洽才是一套可信的客户端指纹。
 func clientPlatform() string {
-	switch runtime.GOOS {
+	switch hostPlatform() {
 	case "darwin":
 		return "macos"
 	case "windows":
@@ -282,7 +281,7 @@ func clientPlatform() string {
 	case "linux":
 		return "linux"
 	}
-	return runtime.GOOS
+	return hostPlatform()
 }
 
 // acceptLanguageFor 按账号 realm 返回 Accept-Language：global → en-US，cn → zh-CN。

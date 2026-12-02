@@ -4,6 +4,14 @@
 
 ## [未发布]
 
+### 新增
+
+- **服务器部署支持：`deploy.mode` / `upstream.host_platform` / `api_keys`**（2026-12-02）。默认配置的「本机单人」语义完全不变（`personal` + `auto` + 空表），三项都是 opt-in：
+  - `deploy.mode: "server"`：自动关闭模拟活跃类任务（活跃上报 / 猫猫旅行 / 夜猫子补足 / 成长任务），保留签到、token 保活、余额刷新。真实站点流量下再叠「模拟活跃」既白烧额度，又给上游多一份异常信号
+  - `upstream.host_platform: "darwin"|"windows"`：固定出站宿主身份。上一版按 `runtime.GOOS` 推导在 Linux 服务器上会产生「桌面端版本 + linux 平台 + `/v2/report` 缺 `osVersion/cpuModel`」的组合，而官方桌面分发包只有 macOS/Windows——这是设备侧写维度上最显眼的矛盾。覆盖后 `X-Client-Platform` 与上报载荷统一走该平台的完整真机三元组
+  - `api_keys: [{key,name,enabled}]`：按站点分密钥。`withAuth` 改为「任一匹配」常量时间比较（遍历全部不提前退出，命中位置不成为侧信道），命中项的 `name` 写入 request context（`TenantFromContext`）供审计与后续配额；主 `api_key` 仍有效（标识 `default`），面板继续用它。空表时行为与改造前逐字节一致
+- 回归测试：多 key 命中/未命中/主 key 兼容/单 key 与不鉴权三种形态、`deploy.mode=server` 的开关收敛、`host_platform` 覆盖与非法值 fail fast
+
 ### 性能
 
 - **请求体改为单次解析全链路共用（P0）**：chat 请求体此前从入站到出站被 `json.Unmarshal` **12 次**、`json.Marshal` **5 次**（peek / ToolNameAllowlist / newChatStat / ExtractKey / TurnKey / hasImagePart / prompt.Rewrite / rewriteModel / ResolveConversationID / PrepareBody / InjectPromptCacheKey / ensureConsoleSystem），对 8k token 的 prompt 是纯 CPU/GC 浪费且直接摊在首字节延迟上。新增低层 `internal/bodyparse.Body`：Parse 一次、各步骤只读写同一份 map、最后 Bytes 一次；轮转重试从 `Clone()` 深拷贝基线出发，与旧链路「每轮重新解析同一份 body」等价。各包新增 `*FromBody` 变体，旧函数式 API 保留为 wrapper（panel / blackcat / 旧测试零改动）。`TurnKey` 的非文本 part 签名仍取**原始 JSON 字节**（`Body.RawMessages()`），避免重新 marshal 导致轮键漂移。回归测试覆盖解析失败回退、Clone 深拷贝隔离、原始字节保留、全部读取优先级与出站改写顺序

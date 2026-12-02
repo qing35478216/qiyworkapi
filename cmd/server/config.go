@@ -13,14 +13,31 @@ import (
 	"time"
 
 	"github.com/qing35478216/qiyworkapi/internal/prompt"
+	"github.com/qing35478216/qiyworkapi/internal/upstream"
 )
+
+// APIKeyConfig 一把调用方密钥（多站点隔离）。
+//
+// Enabled 用指针：缺省（nil）= 启用；显式 false = 停用但不删配置——与
+// schedule 的 enabled 开关同一哲学（取值与启停解耦，恢复不用重填）。
+type APIKeyConfig struct {
+	Key     string `json:"key"`
+	Name    string `json:"name"` // 站点标识，写入审计；空 = key-N
+	Enabled *bool  `json:"enabled"`
+}
 
 // Config 顶层配置。
 type Config struct {
-	Listen    string `json:"listen"`     // ":7863"
-	APIKey    string `json:"api_key"`    // 空 = 不鉴权
-	AuthDir   string `json:"auth_dir"`   // ./auths
-	StateFile string `json:"state_file"` // ./data/state.json
+	Listen string `json:"listen"` // ":7863"
+	APIKey string `json:"api_key"`
+	// APIKeys 多站点密钥表：非空时 /v1/* 与 /status 接受其中任一把，并按 Name
+	// 标识调用方；api_key 本身仍然有效（标识为 default）。空 = 完全维持单 key 行为。
+	//
+	// 为什么需要它：单个 api_key 下所有站点共享同一身份，任一方都能读 /status
+	// （账号余额/uid/昵称）与面板；按站点分 key 才能做审计、停用与后续配额。
+	APIKeys   []APIKeyConfig `json:"api_keys"`
+	AuthDir   string         `json:"auth_dir"`   // ./auths
+	StateFile string         `json:"state_file"` // ./data/state.json
 
 	Panel struct {
 		// PackageDetailLimit 积分构成页单账号默认展示的最近到期包数；<=0 回落 5。
@@ -165,6 +182,15 @@ type Config struct {
 		DeviceTokenFile string `json:"device_token_file"`
 		// PassthroughIP 是否透传客户端 IP 给上游（默认 false，反代安全边界）。
 		PassthroughIP bool `json:"passthrough_ip"`
+		// HostPlatform 出站身份里的宿主平台覆盖："auto"（默认，按运行时推导）/
+		// "darwin" / "windows"。
+		//
+		// 为什么需要它：本机 macOS 部署时按 runtime.GOOS 如实上报是对的；但把网关
+		// 放到 Linux 服务器上时，会得到「WorkBuddy 桌面端版本 + X-Client-Platform:
+		// linux + /v2/report 缺 osVersion/cpuModel」——官方桌面分发包只有 macOS /
+		// Windows，这个组合在真机里不存在，是设备侧写最显眼的一处矛盾。
+		// 服务器部署应固定成账号签发平台（darwin 或 windows），与版本/UA 自洽。
+		HostPlatform string `json:"host_platform"`
 	} `json:"upstream"`
 
 	Features struct {
@@ -231,6 +257,16 @@ type Config struct {
 		// 默认 0 = 关闭；负值钳 0。
 		CreditFloor int64 `json:"credit_floor"`
 	} `json:"pool"`
+
+	// Deploy 部署形态。
+	//   - personal（默认）：本机单人使用，后台任务按 schedule 正常执行；
+	//   - server：服务器供站点共享调用，自动关闭「模拟活跃」类任务
+	//     （活跃上报 / 猫猫旅行 / 夜猫子补足 / 成长任务），保留签到、token 保活
+	//     与余额刷新——真实用户流量已经在产生活跃，再叠模拟行为既烧额度，
+	//     又给上游多一份异常信号。
+	Deploy struct {
+		Mode string `json:"mode"`
+	} `json:"deploy"`
 
 	SessionSticky struct {
 		Enabled    bool   `json:"enabled"`     // 默认 true
@@ -488,6 +524,20 @@ func applyEnv(c *Config) {
 }
 
 func (c *Config) normalize() error {
+	// 宿主平台覆盖：规范化 + 校验后立即注入进程级（面板保存配置也走本函数，
+	// 因此改动无需重启即生效；非法值 fail fast，避免静默回落成错误指纹）。
+	if p, ok := upstream.NormalizeHostPlatform(c.Upstream.HostPlatform); ok {
+		c.Upstream.HostPlatform = p
+		upstream.SetHostPlatform(p)
+	} else {
+		return fmt.Errorf("upstream.host_platform 非法值 %q（可选 auto / darwin / windows）", c.Upstream.HostPlatform)
+	}
+	if err := c.normalizeAPIKeys(); err != nil {
+		return err
+	}
+	if err := c.normalizeDeploy(); err != nil {
+		return err
+	}
 	var err error
 	if c.Panel.PackageDetailLimit <= 0 {
 		c.Panel.PackageDetailLimit = 5
@@ -663,6 +713,53 @@ func (c *Config) normalize() error {
 // custom/append 模式下 file 非空但不可读 → 报错（fail fast），file 空 → 用内置默认
 // （两模式共用同一加载路径，PromptText 均非空）。
 // passthrough 模式不加载文本（透传客户端原始 system，文本在降级时用 prompt.Degraded）。
+// normalizeAPIKeys 清洗多站点密钥表：去空白、跳过显式停用、拒绝空 key 与重复 key，
+// 未命名项补 key-N。空表保持空表（单 key 行为不变）。
+func (c *Config) normalizeAPIKeys() error {
+	if len(c.APIKeys) == 0 {
+		return nil
+	}
+	out := make([]APIKeyConfig, 0, len(c.APIKeys))
+	seen := make(map[string]string, len(c.APIKeys))
+	for i, k := range c.APIKeys {
+		key := strings.TrimSpace(k.Key)
+		if key == "" {
+			return fmt.Errorf("api_keys[%d].key 为空", i)
+		}
+		if k.Enabled != nil && !*k.Enabled {
+			continue
+		}
+		name := strings.TrimSpace(k.Name)
+		if name == "" {
+			name = fmt.Sprintf("key-%d", i+1)
+		}
+		if prev, dup := seen[key]; dup {
+			return fmt.Errorf("api_keys 出现重复 key（%s 与 %s）", prev, name)
+		}
+		seen[key] = name
+		out = append(out, APIKeyConfig{Key: key, Name: name})
+	}
+	c.APIKeys = out
+	return nil
+}
+
+// normalizeDeploy 校验部署形态，并在 server 模式下关闭模拟活跃类任务。
+func (c *Config) normalizeDeploy() error {
+	switch strings.ToLower(strings.TrimSpace(c.Deploy.Mode)) {
+	case "", "personal":
+		c.Deploy.Mode = "personal"
+	case "server":
+		c.Deploy.Mode = "server"
+		c.Schedule.ActivityEnabled = false
+		c.Schedule.TravelEnabled = false
+		c.Schedule.BlackcatEnabled = false
+		c.Schedule.GrowthEnabled = false
+	default:
+		return fmt.Errorf("deploy.mode 非法值 %q（可选 personal / server）", c.Deploy.Mode)
+	}
+	return nil
+}
+
 func (c *Config) normalizePrompt() error {
 	switch m := strings.ToLower(strings.TrimSpace(c.Prompt.Mode)); m {
 	case "", "passthrough":

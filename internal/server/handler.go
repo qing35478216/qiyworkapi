@@ -33,10 +33,13 @@ import (
 
 // Config handler 依赖。
 type Config struct {
-	Pool      *pool.Pool
-	Upstream  *upstream.Client
-	APIKey    string // 空 = 不鉴权（静态值；与 Live 同时给出时 Live 优先）
-	MaxRotate int    // 单请求最多换号次数，默认 3
+	Pool     *pool.Pool
+	Upstream *upstream.Client
+	APIKey   string // 空 = 不鉴权（静态值；与 Live 同时给出时 Live 优先）
+	// APIKeys / APIKeyValues 多站点密钥表（静态兜底；Live 非 nil 时以快照为准）。
+	APIKeys      []livecfg.APIKey
+	APIKeyValues []string
+	MaxRotate    int // 单请求最多换号次数，默认 3
 	// Session 会话粘性路由器（可选；nil = 关闭粘性，纯 Pick 轮换）。
 	Session *session.Router
 	// StickyCount 返回当前粘性会话绑定数（供 /status）；nil 时报告 0。
@@ -91,6 +94,8 @@ func (h *Handler) loadLive() livecfg.Snapshot {
 	}
 	return livecfg.Snapshot{
 		APIKey:           h.cfg.APIKey,
+		APIKeys:          h.cfg.APIKeys,
+		APIKeyValues:     h.cfg.APIKeyValues,
 		SoftCooldown:     h.cfg.SoftCooldown,
 		RecordClientInfo: h.cfg.RecordClientInfo,
 	}
@@ -179,12 +184,37 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !httpauth.VerifyBearer(r, h.loadLive().APIKey) {
+		snap := h.loadLive()
+		// 多站点密钥表非空 → 任一匹配即可；空 → 维持单 key 语义。
+		if len(snap.APIKeyValues) > 0 {
+			idx, ok := httpauth.MatchAny(r, snap.APIKeyValues)
+			if !ok {
+				writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
+				return
+			}
+			name := ""
+			if idx >= 0 && idx < len(snap.APIKeys) {
+				name = snap.APIKeys[idx].Name
+			}
+			next(w, r.WithContext(context.WithValue(r.Context(), tenantCtxKey{}, name)))
+			return
+		}
+		if !httpauth.VerifyBearer(r, snap.APIKey) {
 			writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
 			return
 		}
 		next(w, r)
 	}
+}
+
+// tenantCtxKey 调用方站点标识的 context key（多 key 鉴权时写入）。
+// 目前只供审计读取；后续按 key 限流/配额可直接从这里取，不需要再改鉴权层。
+type tenantCtxKey struct{}
+
+// TenantFromContext 返回本次请求命中的站点标识；单 key/未配置时为空串。
+func TenantFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(tenantCtxKey{}).(string)
+	return v
 }
 
 func (h *Handler) healthz(w http.ResponseWriter, r *http.Request) {

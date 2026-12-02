@@ -233,8 +233,11 @@ func main() {
 	// 管理面板日志镜像：标准 log（stderr）与 chat 表格日志（stdout）双路复制进
 	// 面板环形缓冲，供 /panel/api/logs 读取；控制台输出行为完全不变。
 	// live 承载可热改字段（api_key/soft_rate/脱敏开关），面板保存配置时在线替换。
+	ak, akv := liveAPIKeys(cfg)
 	live := livecfg.New(livecfg.Snapshot{
 		APIKey:               cfg.APIKey,
+		APIKeys:              ak,
+		APIKeyValues:         akv,
 		SoftCooldown:         cfg.SoftRateDur,
 		SanitizeFingerprints: cfg.Features.SanitizeBlacklistFingerprints,
 		RecordClientInfo:     cfg.Logging.RequestClientInfo,
@@ -302,6 +305,8 @@ func main() {
 		Pool:         p,
 		Upstream:     up,
 		APIKey:       cfg.APIKey,
+		APIKeys:      ak,
+		APIKeyValues: akv,
 		Session:      sessRouter,
 		StickyCount:  sessCount,
 		RedisMode:    redisMode,
@@ -488,8 +493,11 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 	}
 
 	// 4) 热应用：能立即生效的字段全部应用，并列出仍需重启的字段。
+	nak, nakv := liveAPIKeys(newCfg)
 	live.Store(livecfg.Snapshot{
 		APIKey:               newCfg.APIKey,
+		APIKeys:              nak,
+		APIKeyValues:         nakv,
 		SoftCooldown:         newCfg.SoftRateDur,
 		SanitizeFingerprints: newCfg.Features.SanitizeBlacklistFingerprints,
 		RecordClientInfo:     newCfg.Logging.RequestClientInfo,
@@ -574,4 +582,21 @@ func mergedJSON(m map[string]any) []byte {
 		return []byte("{}")
 	}
 	return b
+}
+
+// liveAPIKeys 把配置里的 api_key + api_keys 组装成鉴权表与预计算 key 串。
+// 主 api_key 始终保留（标识 default）：面板、旧调用方与运维排障都还用它；
+// 不想暴露主 key 时把 api_key 留空、只用 api_keys 即可。
+func liveAPIKeys(cfg *Config) ([]livecfg.APIKey, []string) {
+	keys := make([]livecfg.APIKey, 0, len(cfg.APIKeys)+1)
+	values := make([]string, 0, len(cfg.APIKeys)+1)
+	if cfg.APIKey != "" {
+		keys = append(keys, livecfg.APIKey{Key: cfg.APIKey, Name: "default"})
+		values = append(values, cfg.APIKey)
+	}
+	for _, k := range cfg.APIKeys {
+		keys = append(keys, livecfg.APIKey{Key: k.Key, Name: k.Name})
+		values = append(values, k.Key)
+	}
+	return keys, values
 }

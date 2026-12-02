@@ -13,9 +13,22 @@ import (
 	"time"
 )
 
+// APIKey 一把调用方密钥及其站点标识（多租户隔离用）。
+type APIKey struct {
+	Key  string
+	Name string // 站点标识，写入审计/日志；空 = 未命名
+}
+
 // Snapshot 一次读取的不可变配置视图。
 type Snapshot struct {
-	APIKey               string        // 网关/面板共同鉴权密钥；空 = 不鉴权
+	APIKey string // 网关/面板共同鉴权密钥；空 = 不鉴权
+
+	// APIKeys / APIKeyValues 多站点密钥表（2026-12-02 服务器部署支持）。
+	// 非空时 /v1/* 与 /status 走「任一匹配」鉴权，并把命中项的 Name 放进
+	// context 供审计；APIKeyValues 与 APIKeys 等长，是预计算的 key 串，
+	// 避免每请求构造切片。空时完全维持单 APIKey 行为。
+	APIKeys              []APIKey
+	APIKeyValues         []string
 	SoftCooldown         time.Duration // 429 软冷却基数（<=0 时调用方回退内置默认）
 	SanitizeFingerprints bool          // 出站请求体指纹脱敏
 	RecordClientInfo     bool          // 请求日志是否记录调用来源（客户端 IP / UA）

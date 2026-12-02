@@ -1,8 +1,15 @@
 {
   "listen": ":7863",
   "api_key": "test_key",
+  "api_keys": [
+    { "key": "sk-site-a", "name": "site-a", "enabled": true },
+    { "key": "sk-site-b", "name": "site-b", "enabled": false }
+  ],
   "auth_dir": "./auths",
   "state_file": "./data/state.json",
+  "deploy": {
+    "mode": "personal"
+  },
   "server": {
     "read_timeout": "300s"
   },
@@ -57,7 +64,8 @@
     "client_name": "",
     "device_token": "",
     "device_token_file": "",
-    "passthrough_ip": false
+    "passthrough_ip": false,
+    "host_platform": "auto"
   },
   "features": {
     "sanitize_blacklist_fingerprints": true

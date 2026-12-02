@@ -36,6 +36,34 @@ func VerifyBearer(r *http.Request, key string) bool {
 	return subtle.ConstantTimeCompare(digest(tok), digest(key)) == 1
 }
 
+// MatchAny 在多把密钥里做常量时间匹配，返回命中下标（未命中 -1）。
+//
+// 与 VerifyBearer 同口径：先 SHA-256 再 subtle.ConstantTimeCompare，且
+// **遍历全部候选不提前退出**——耗时只与密钥数量有关，与命中位置无关，
+// 避免「第几把 key」成为侧信道。
+//
+// 调用方必须保证 keys 里没有空串（空串会被无 Authorization 的请求命中）。
+// 空 keys 恒返回未命中（是否放行由调用方按「未配置鉴权」处理）。
+func MatchAny(r *http.Request, keys []string) (int, bool) {
+	authz := r.Header.Get("Authorization")
+	hasBearer := strings.HasPrefix(authz, bearerPrefix)
+	tok := ""
+	if hasBearer {
+		tok = authz[len(bearerPrefix):]
+	}
+	td := digest(tok)
+	idx := -1
+	for i, k := range keys {
+		if subtle.ConstantTimeCompare(td, digest(k)) == 1 {
+			idx = i
+		}
+	}
+	if !hasBearer {
+		return -1, false
+	}
+	return idx, idx >= 0
+}
+
 // digest 返回 s 的 SHA-256（定长 32 字节，供常量时间比较）。
 func digest(s string) []byte {
 	sum := sha256.Sum256([]byte(s))

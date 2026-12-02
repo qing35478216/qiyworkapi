@@ -319,6 +319,20 @@ tar xzf qiyworkapi-v<版本>-darwin-arm64.tar.gz && cd qiyworkapi-v<版本>
 
 Linux 没有 launchd，可照 plist 写 systemd unit（`Restart=always` 对应 `KeepAlive`）。
 
+### 服务器部署（供站内站点调用）
+
+默认配置是「本机单人」模型。放到服务器给站内站点共享调用时，至少改这三项：
+
+| 配置 | 值 | 作用 |
+|---|---|---|
+| `deploy.mode` | `"server"` | 自动关闭活跃上报 / 猫猫旅行 / 夜猫子补足 / 成长任务——真实用户流量已经在产生活跃，再叠模拟行为既烧额度又给上游多一份异常信号；签到、token 保活、余额刷新保留 |
+| `upstream.host_platform` | `"darwin"` 或 `"windows"` | 固定出站宿主身份。Linux 宿主按运行时推导会得到「WorkBuddy 桌面端版本 + `X-Client-Platform: linux` + `/v2/report` 缺 cpu 字段」这种官方分发包里不存在的组合 |
+| `api_keys` | `[{"key","name"}]` | 按站点分钥匙，命中项的 `name` 进审计 context；`api_key` 仍有效（标识 `default`，面板继续用它）。空数组 = 完全维持单 key 行为 |
+
+网络边界：`docker-compose.yml` 的 `7863:7863` 会绑所有接口，只给本机站点用就改成 `127.0.0.1:7863:7863`。`passthrough_ip` 保持 `false`，否则不同终端用户的 IP 会被透给上游。
+
+代码层面消不掉的限制：会话粘性在进程内存（`redisstore` 默认 Noop）→ 只能单实例；并发上限 ≈ 账号数 × `pool.max_in_flight`；多用户共享账号池的上游风控风险需自行评估。
+
 > **日志轮转**：`logs/server.log` 会持续增长，长期部署建议配置轮转——
 > Linux 用 logrotate（`/etc/logrotate.d/qiyworkapi`：`weekly` + `rotate 4` + `copytruncate`）；
 > macOS 用自带 newsyslog（`/etc/newsyslog.d/qiyworkapi.conf`）。
